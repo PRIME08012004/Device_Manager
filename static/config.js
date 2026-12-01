@@ -417,7 +417,7 @@ startLiveDataPolling();
     };
 
     function downloadConfig(name) {
-        window.location.href = `/download/${name}`;
+        window.location.href = `${window.BASE || ''}/download/${name}`;
     }
 
     window.duplicateConfig = function(name) {
@@ -489,6 +489,9 @@ startLiveDataPolling();
     const influxToken = document.getElementById('influxToken');
     const influxOrg = document.getElementById('influxOrg');
     const influxBucket = document.getElementById('influxBucket');
+    const influxBucketOptions = document.getElementById('influxBucketOptions');
+    const influxBucketStatus = document.getElementById('influxBucketStatus');
+    const loadInfluxBucketsBtn = document.getElementById('loadInfluxBucketsBtn');
     const modbusRegistersSection = document.getElementById('modbusRegistersSection');
     const snmpFieldsSection = document.getElementById('snmpFieldsSection');
 
@@ -512,6 +515,40 @@ startLiveDataPolling();
     let currentFields = [];
     let currentTags = [];
     let currentInflux = [];
+
+    function influxUrlValue() {
+        return influxUrls.value.trim();
+    }
+
+    loadInfluxBucketsBtn.addEventListener('click', async () => {
+        const token = influxToken.value.trim();
+        const organization = influxOrg.value.trim();
+        if (!token || !organization) {
+            influxBucketStatus.textContent = 'Enter a token and organization first.';
+            return;
+        }
+        loadInfluxBucketsBtn.disabled = true;
+        influxBucketStatus.textContent = 'Loading buckets…';
+        influxBucketOptions.replaceChildren();
+        try {
+            const response = await axios.post('/api/influx/buckets', {
+                url: influxUrlValue(), token, organization
+            });
+            const buckets = response.data.buckets || [];
+            buckets.forEach(name => {
+                const option = document.createElement('option');
+                option.value = name;
+                influxBucketOptions.appendChild(option);
+            });
+            influxBucketStatus.textContent = buckets.length
+                ? `Loaded ${buckets.length} bucket${buckets.length === 1 ? '' : 's'}. Select or type a bucket.`
+                : 'No buckets found for this organization.';
+        } catch (error) {
+            influxBucketStatus.textContent = error.response?.data?.error || 'Could not load buckets. Check the connection and credentials.';
+        } finally {
+            loadInfluxBucketsBtn.disabled = false;
+        }
+    });
 
     // =========================================================
     // REGISTER FIELD VISIBILITY
@@ -888,10 +925,12 @@ startLiveDataPolling();
     let editingInfluxIndex = -1;
 
     function resetInfluxForm() {
-        influxUrls.value = '';
+        influxUrls.value = 'http://localhost:8086';
         influxToken.value = '';
         influxOrg.value = '';
         influxBucket.value = '';
+        influxBucketStatus.textContent = '';
+        influxBucketOptions.replaceChildren();
         addInfluxBtn.textContent = 'Add InfluxDB';
         editingInfluxIndex = -1;
         addInfluxBtn.onclick = addInflux;
@@ -905,7 +944,7 @@ startLiveDataPolling();
             const row = document.createElement('tr');
             row.innerHTML = `
             <td class="p-3">${db.url}</td>
-            <td class="p-3">${db.token}</td>
+            <td class="p-3" aria-label="Token saved">••••••••</td>
             <td class="p-3">${db.org}</td>
             <td class="p-3">${db.bucket}</td>
             <td class="p-3 flex space-x-2">
@@ -917,7 +956,7 @@ startLiveDataPolling();
     }
 
     function addInflux() {
-        const url = influxUrls.value.trim(), token = influxToken.value.trim(), org = influxOrg.value.trim(), bucket = influxBucket.value.trim();
+        const url = influxUrlValue(), token = influxToken.value.trim(), org = influxOrg.value.trim(), bucket = influxBucket.value.trim();
         if (!url || !token || !org || !bucket) { alert('All fields are required'); return; }
         currentInflux.push({ url, token, org, bucket });
         renderInflux();
@@ -925,7 +964,7 @@ startLiveDataPolling();
     }
 
     function updateInflux() {
-        const url = influxUrls.value.trim(), token = influxToken.value.trim(), org = influxOrg.value.trim(), bucket = influxBucket.value.trim();
+        const url = influxUrlValue(), token = influxToken.value.trim(), org = influxOrg.value.trim(), bucket = influxBucket.value.trim();
         if (!url || !token || !org || !bucket) { alert('All fields are required'); return; }
         currentInflux[editingInfluxIndex] = { url, token, org, bucket };
         renderInflux();

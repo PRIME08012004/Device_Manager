@@ -17,6 +17,9 @@ import binascii
 import hashlib
 import platform
 import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from contextlib import contextmanager
 
@@ -24,7 +27,34 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.exceptions import InvalidSignature
 
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv():
+        """Load simple KEY=VALUE entries when python-dotenv is unavailable."""
+        env_file = Path(__file__).with_name('.env')
+        if not env_file.is_file():
+            return
+        for raw_line in env_file.read_text(encoding='utf-8').splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith('#'):
+                continue
+            if line.startswith('export '):
+                line = line[7:].lstrip()
+            key, separator, value = line.partition('=')
+            if not separator or not key.strip():
+                continue
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                value = value[1:-1]
+            os.environ.setdefault(key.strip(), value)
+
+load_dotenv()
+
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_prefix=1)
 
 IST = pytz.timezone('Asia/Kolkata')
 CONFIG_DIR = os.path.join(os.path.dirname(__file__), 'configs')
@@ -802,6 +832,61 @@ def list_configs():
         return jsonify(configs)
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/influx/buckets', methods=['POST'])
+def influx_buckets():
+    """Fetch bucket names from InfluxDB without storing the supplied token."""
+    data = request.get_json(silent=True) or {}
+    url = str(data.get('url', 'http://localhost:8086')).strip().rstrip('/')
+    token = str(data.get('token', '')).strip()
+    organization = str(data.get('organization', '')).strip()
+    if not token or not organization:
+        return jsonify({'error': 'Token and organization are required'}), 400
+    parsed_url = urllib.parse.urlparse(url)
+    if parsed_url.scheme not in ('http', 'https') or not parsed_url.netloc:
+        return jsonify({'error': 'Enter a valid InfluxDB URL'}), 400
+
+    query = urllib.parse.urlencode({'org': organization})
+    endpoint = f'{url}/api/v2/buckets?{query}'
+    api_request = urllib.request.Request(endpoint, headers={
+        'Authorization': f'Token {token}',
+        'Accept': 'application/json',
+    })
+    try:
+        with urllib.request.urlopen(api_request, timeout=8) as response:
+            payload = json.loads(response.read().decode('utf-8'))
+        buckets = [bucket.get('name') for bucket in payload.get('buckets', []) if bucket.get('name')]
+        return jsonify({'buckets': buckets})
+    except urllib.error.HTTPError as error:
+        message = 'InfluxDB rejected the request. Check the token and organization.'
+        try:
+            details = json.loads(error.read().decode('utf-8'))
+            message = details.get('message') or details.get('error') or message
+        except (ValueError, UnicodeDecodeError):
+            pass
+        return jsonify({'error': message}), error.code
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
+        return jsonify({'error': f'Could not reach InfluxDB: {error}'}), 502
+
+
+@app.route('/api/influx-config', methods=['GET'])
+def influx_config():
+    return jsonify({
+        'url': os.environ.get('INFLUXDB_URL', ''),
+        'token': os.environ.get('INFLUXDB_TOKEN', ''),
+        'org': os.environ.get('INFLUXDB_ORG', ''),
+        'bucket': os.environ.get('INFLUXDB_BUCKET', ''),
+    })
+
+
+@app.after_request
+def add_influx_config_cors(response):
+    if request.path == '/api/influx-config':
+        response.headers['Access-Control-Allow-Origin'] = '*'
+        response.headers['Access-Control-Allow-Methods'] = '*'
+        response.headers['Access-Control-Allow-Headers'] = '*'
+    return response
 
 
 @app.route('/config/<name>', methods=['GET'])
