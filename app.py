@@ -25,7 +25,7 @@ import BAC0
 from pathlib import Path
 from contextlib import contextmanager
 from flask import Flask, request, jsonify  # keep whatever else you already import
-
+import asyncio
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.exceptions import InvalidSignature
@@ -1629,35 +1629,34 @@ def require_license_for_application():
     }), 402
 
 
-_bacnet = None
-_bacnet_lock = threading.Lock()
 
-def get_bacnet():
+BAC0.log_level('error')   # quiet the verbose INFO logs
+
+_bacnet = None
+_bacnet_loop = asyncio.new_event_loop()
+threading.Thread(target=_bacnet_loop.run_forever, daemon=True).start()
+
+async def _bacnet_scan():
     global _bacnet
     if _bacnet is None:
-        _bacnet = BAC0.lite()   # auto-detects local IP, binds port 47808
-    return _bacnet
+        _bacnet = BAC0.lite()                        # created inside the running loop
+    await _bacnet._discover(global_broadcast=True)   # Who-Is broadcast
+    await asyncio.sleep(5)                           # wait for I-Am replies
+    return [
+        {"device_id": d[3], "name": d[0], "vendor": d[1], "address": str(d[2])}
+        for d in _bacnet.devices
+    ]
 
 @app.route('/api/bacnet/discover', methods=['POST'])
 def bacnet_discover():
-    with _bacnet_lock:
-        try:
-            b = get_bacnet()
-            b.discover(global_broadcast=True)   # Who-Is broadcast
-            time.sleep(5)                       # wait for I-Am replies
-            devices = []
-            for name, vendor, address, device_id in b.devices:
-                devices.append({
-                    "device_id": device_id,
-                    "name": name,
-                    "vendor": vendor,
-                    "address": str(address),
-                })
-            return jsonify({"devices": devices})
-        except Exception as e:
-            return jsonify({"error": str(e)}), 500
+    try:
+        future = asyncio.run_coroutine_threadsafe(_bacnet_scan(), _bacnet_loop)
+        return jsonify({"devices": future.result(timeout=30)})
+    except Exception as e:
+        app.logger.exception('BACnet discovery failed')
+        return jsonify({"error": str(e) or repr(e)}), 500
 
-
+    
 if __name__ == '__main__':
     print('Starting Device UI server on http://0.0.0.0:2999/')
     app.run(host='0.0.0.0', port=2999, debug=False)
