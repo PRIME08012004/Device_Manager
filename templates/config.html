@@ -1415,24 +1415,29 @@
                         <input type="hidden" id="editingFieldIndex" value="-1">
                         <input type="hidden" id="editingTagIndex" value="-1">
 
-                        <div class="form-section">
-                            <div class="form-section-title">Device Settings</div>
-                            <div class="form-grid">
-                                <div class="fg"><label for="name">Device Name</label><input type="text" id="name"
-                                        name="name"></div>
-                                <div class="fg"><label for="timeout">Timeout</label><input type="text" id="timeout"
-                                        name="timeout" value="1s"></div>
+                        <!-- STEP 1: Protocol picker (always visible) -->
+                        <div class="form-section" id="protocolPicker">
+                            <div class="form-section-title">Select Protocol</div>
+                            <div class="form-grid" style="grid-template-columns:minmax(200px,320px);">
                                 <div class="fg">
                                     <label for="protocol">Protocol</label>
                                     <select id="protocol" name="protocol" onchange="toggleProtocolFields(this.value)">
+                                        <option value="" selected disabled>-- Select a protocol --</option>
                                         <option value="tcp">Modbus-TCP</option>
                                         <option value="rtu">Modbus-RTU</option>
                                         <option value="snmp">SNMP</option>
                                     </select>
                                 </div>
-                                <div class="fg"><label for="slave_id">Slave ID</label><input type="number" id="slave_id"
-                                        name="slave_id" value="1" min="1"></div>
+                            </div>
+                        </div>
 
+                        <!-- STEP 2: Device settings (hidden until a protocol is chosen) -->
+                        <div class="form-section" id="deviceSettingsSection" style="display:none;">
+                            <div class="form-section-title">Device Settings</div>
+                            <div class="form-grid">
+                                <div class="fg"><label for="name">Device Name</label><input type="text" id="name" name="name"></div>
+                                <div class="fg"><label for="timeout">Timeout</label><input type="text" id="timeout" name="timeout" value="1s"></div>
+                                <div class="fg"><label for="slave_id">Slave ID</label><input type="number" id="slave_id" name="slave_id" value="1" min="1"></div>
                                 <div class="fg">
                                     <label for="interval">Interval</label>
                                     <select id="interval" name="interval">
@@ -1443,7 +1448,6 @@
                                         <option value="30s">30s</option>
                                     </select>
                                 </div>
-
                             </div>
                         </div>
 

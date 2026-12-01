@@ -151,6 +151,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.getElementById('modbusSection').style.display = 'none';
                 if (typeof renderLiveMetricsBody === 'function') renderLiveMetricsBody(null);
                 configForm.reset();
+                toggleProtocolFields('');
                 currentRegisters = []; currentFields = []; currentTags = []; currentInflux = [];
                 renderRegisters(); renderFields(); renderTags(); renderInflux();
                 document.getElementById('hdr-name').textContent = 'Select a device';
@@ -633,6 +634,7 @@ startLiveDataPolling();
         const errors = [];
         const protocol = configForm.protocol.value;
         const timeout = configForm.timeout.value;
+        if (!protocol) errors.push('Please select a protocol');
         if (!configForm.name.value) errors.push('Device name is required');
         if (!timeout.match(/^\d+(ms|s)$/)) errors.push('Timeout must be in the format "5s" or "500ms"');
 
@@ -1117,13 +1119,15 @@ deviceNameInput.disabled = false;
     // PROTOCOL TOGGLE
     // =========================================================
     window.toggleProtocolFields = (protocol) => {
+        const deviceSettings = document.getElementById('deviceSettingsSection');
+        if (deviceSettings) deviceSettings.style.display = protocol ? 'block' : 'none';
         const tcpFields = document.getElementById('tcpFields');
         const rtuFields = document.getElementById('rtuFields');
         const snmpFields = document.getElementById('snmpFields');
         const modbusRegistersSection = document.getElementById('modbusRegistersSection');
         const snmpFieldsSection = document.getElementById('snmpFieldsSection');
         const slaveIdField = document.getElementById('slave_id')?.parentElement;
-	const uploadMibBtn = document.getElementById('uploadMibBtn');
+	    const uploadMibBtn = document.getElementById('uploadMibBtn');
         const browseMibsBtn = document.getElementById('browseMibsBtn');
 
 	[tcpFields, rtuFields, snmpFields, modbusRegistersSection, snmpFieldsSection, uploadMibBtn, browseMibsBtn].forEach(el => {
