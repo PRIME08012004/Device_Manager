@@ -1613,21 +1613,10 @@
 
                         <div id="bacnetFields" class="form-section">
                             <div class="form-section-title">BACnet Settings</div>
-                            <div class="form-grid">
-                                <div class="fg">
-                                    <label for="bacnetLocalIp">Local Interface IP</label>
-                                    <input type="text" id="bacnetLocalIp" placeholder="192.168.1.10/24">
-                                </div>
-                                <div class="fg">
-                                    <label for="bacnetPort">Port</label>
-                                    <input type="number" id="bacnetPort" value="47808">
-                                </div>
-                                <div class="fg">
-                                    <label>&nbsp;</label>
-                                    <button type="button" id="bacnetDiscoverBtn" class="btn-add" style="height:38px;">Discover Devices</button>
-                                </div>
+                            <div style="display:flex;align-items:center;gap:12px;margin-top:10px;">
+                                <button type="button" id="bacnetDiscoverBtn" class="btn-add" style="height:34px;">⟳ Rescan Network</button>
+                                <span id="bacnetStatus" style="font-size:11px;color:var(--text2);"></span>
                             </div>
-
                             <div class="form-section-title" style="margin-top:20px;">Discovered Devices</div>
                             <div class="table-wrap">
                                 <table class="data-table">
@@ -1639,8 +1628,7 @@
                                     </tbody>
                                 </table>
                             </div>
-                            <div id="bacnetStatus" style="margin-top:8px;font-size:11px;color:var(--text2);"></div>
-
+                            
                             <input type="hidden" id="bacnetDeviceId">
                             <input type="hidden" id="bacnetHost">
                         </div>

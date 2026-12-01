@@ -1215,10 +1215,7 @@ deviceNameInput.disabled = false;
         bacnetStatus.textContent = 'Sending Who-Is broadcast...';
         bacnetBody.innerHTML = '';
         try {
-            const res = await axios.post('/api/bacnet/discover', {
-                local_ip: document.getElementById('bacnetLocalIp').value.trim(),
-                port: parseInt(document.getElementById('bacnetPort').value) || 47808
-            });
+            const res = await axios.post('/api/bacnet/discover');
             renderBacnetDevices(res.data.devices || []);
         } catch (err) {
             bacnetStatus.textContent = 'Discovery failed: ' + (err.response?.data?.error || err.message);

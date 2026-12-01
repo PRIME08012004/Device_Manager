@@ -20,8 +20,11 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import threading, time
+import BAC0
 from pathlib import Path
 from contextlib import contextmanager
+from flask import Flask, request, jsonify  # keep whatever else you already import
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -54,6 +57,7 @@ except ImportError:
 load_dotenv()
 
 app = Flask(__name__)
+
 app.wsgi_app = ProxyFix(app.wsgi_app, x_prefix=1)
 
 IST = pytz.timezone('Asia/Kolkata')
@@ -1630,6 +1634,35 @@ def require_license_for_application():
         'error': 'license_required',
         'message': 'Activate a valid NEU159 license to use this feature.',
     }), 402
+
+
+_bacnet = None
+_bacnet_lock = threading.Lock()
+
+def get_bacnet():
+    global _bacnet
+    if _bacnet is None:
+        _bacnet = BAC0.lite()   # auto-detects local IP, binds port 47808
+    return _bacnet
+
+@app.route('/api/bacnet/discover', methods=['POST'])
+def bacnet_discover():
+    with _bacnet_lock:
+        try:
+            b = get_bacnet()
+            b.discover(global_broadcast=True)   # Who-Is broadcast
+            time.sleep(5)                       # wait for I-Am replies
+            devices = []
+            for name, vendor, address, device_id in b.devices:
+                devices.append({
+                    "device_id": device_id,
+                    "name": name,
+                    "vendor": vendor,
+                    "address": str(address),
+                })
+            return jsonify({"devices": devices})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
 
 
 if __name__ == '__main__':
