@@ -1642,9 +1642,10 @@ async def _bacnet_scan():
         _bacnet = BAC0.lite()                        # created inside the running loop
     await _bacnet._discover(global_broadcast=True)   # Who-Is broadcast
     await asyncio.sleep(5)                           # wait for I-Am replies
+    devices = await _bacnet._devices(_return_list=True)
     return [
-        {"device_id": d[3], "name": d[0], "vendor": d[1], "address": str(d[2])}
-        for d in _bacnet.devices
+        {"device_id": d[2], "name": d[0], "vendor": d[1], "address": str(d[3])}
+        for d in devices
     ]
 
 @app.route('/api/bacnet/discover', methods=['POST'])
@@ -1659,4 +1660,4 @@ def bacnet_discover():
     
 if __name__ == '__main__':
     print('Starting Device UI server on http://0.0.0.0:2999/')
-    app.run(host='0.0.0.0', port=2999, debug=False)
+    app.run(host='0.0.0.0', port=2998, debug=False)
