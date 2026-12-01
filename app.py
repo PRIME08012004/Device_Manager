@@ -837,13 +837,6 @@ def list_configs():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-@app.route('/api/bacnet/discover', methods=['POST'])
-def bacnet_discover():
-    return jsonify({"devices": [
-        {"device_id": 1001, "name": "AHU-1",     "vendor": "Siemens", "address": "192.168.1.50:47808"},
-        {"device_id": 1002, "name": "Chiller-2", "vendor": "Trane",   "address": "192.168.1.51:47808"},
-    ]})
-
 @app.route('/api/influx/buckets', methods=['POST'])
 def influx_buckets():
     """Fetch bucket names from InfluxDB without storing the supplied token."""
