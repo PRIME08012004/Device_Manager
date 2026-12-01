@@ -1524,24 +1524,24 @@
                                         <option value="3">3</option>
                                     </select>
                                 </div>
-                                <div id="bacnetSettings" style="display:none">
+                                <div id="legacyBacnetSettings" style="display:none">
                                     <h3 class="section-title">BACnet Settings</h3>
 
                                     <div class="form-row">
                                         <div>
                                             <label>LOCAL INTERFACE IP</label>
-                                            <input type="text" id="bacnetLocalIp" placeholder="192.168.1.10/24">
+                                            <input type="text" id="legacyBacnetLocalIp" placeholder="192.168.1.10/24">
                                         </div>
                                         <div>
                                             <label>PORT</label>
-                                            <input type="number" id="bacnetPort" value="47808">
+                                            <input type="number" id="legacyBacnetPort" value="47808">
                                         </div>
                                         <div style="align-self:flex-end">
-                                            <button type="button" id="bacnetDiscoverBtn">Discover Devices</button>
+                                            <button type="button" id="legacyBacnetDiscoverBtn">Discover Devices</button>
                                         </div>
                                     </div>
 
-                                    <div id="bacnetDeviceList" style="margin-top:16px; display:none">
+                                    <div id="legacyBacnetDeviceList" style="margin-top:16px; display:none">
                                         <h3 class="section-title">Discovered Devices</h3>
                                         <table class="bacnet-table">
                                             <thead>
@@ -1549,13 +1549,13 @@
                                                     <th>Device ID</th><th>Name</th><th>Vendor</th><th>IP Address</th><th></th>
                                                 </tr>
                                             </thead>
-                                            <tbody id="bacnetDeviceBody"></tbody>
+                                            <tbody id="legacyBacnetDeviceBody"></tbody>
                                         </table>
-                                        <div id="bacnetStatus" style="margin-top:8px; opacity:.7"></div>
+                                        <div id="legacyBacnetStatus" style="margin-top:8px; opacity:.7"></div>
                                     </div>
 
-                                    <input type="hidden" id="bacnetDeviceId">
-                                    <input type="hidden" id="bacnetHost">
+                                    <input type="hidden" id="legacyBacnetDeviceId">
+                                    <input type="hidden" id="legacyBacnetHost">
                                 </div>
 
                                 <style>
