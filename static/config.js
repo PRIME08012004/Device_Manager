@@ -1188,14 +1188,16 @@ deviceNameInput.disabled = false;
             if (slaveIdField) slaveIdField.style.setProperty('display', 'none', 'important');
             if (uploadMibBtn) uploadMibBtn.style.setProperty('display', 'inline-block', 'important');
             if (browseMibsBtn) browseMibsBtn.style.setProperty('display', 'inline-block', 'important');
-        } else if (protocol === 'bacnet') {
+} else if (protocol === 'bacnet') {
             if (bacnetFields) bacnetFields.style.setProperty('display', 'block', 'important');
             if (slaveIdField) slaveIdField.style.setProperty('display', 'none', 'important');
-            // auto-scan the first time BACnet is opened
-            if (typeof window.bacnetDiscover === 'function' && !window._bacnetScanned) {
-                window._bacnetScanned = true;
-                window.bacnetDiscover();
-            
+            if (typeof window.loadBacnetInterfaces === 'function') {
+                window.loadBacnetInterfaces().then(() => {
+                    if (typeof window.bacnetDiscover === 'function' && !window._bacnetScanned) {
+                        window._bacnetScanned = true;
+                        window.bacnetDiscover();
+                    }
+                });
             }
         }
     };
@@ -1204,18 +1206,46 @@ deviceNameInput.disabled = false;
     document.getElementById('dataType').addEventListener('change', updateByteOrderWarning);
     document.getElementById('byteOrder').addEventListener('change', updateByteOrderWarning);
     toggleRegisterFields();
+
     // ── BACnet discovery ──
     const bacnetBody = document.getElementById('bacnetDeviceBody');
     const bacnetStatus = document.getElementById('bacnetStatus');
     const bacnetBtn = document.getElementById('bacnetDiscoverBtn');
+    const bacnetLocalIpInput = document.getElementById('bacnetLocalIp');
+    const bacnetLocalIpList = document.getElementById('bacnetLocalIpList');
+    const bacnetPortInput = document.getElementById('bacnetPort');
+
+    window.loadBacnetInterfaces = async function () {
+        if (!bacnetLocalIpInput) return;
+        try {
+            const res = await axios.get('/api/bacnet/interfaces');
+            const ifaces = res.data.interfaces || [];
+            if (bacnetLocalIpList) {
+                bacnetLocalIpList.innerHTML = ifaces
+                    .map(i => `<option value="${i.cidr}">${i.iface} (${i.cidr})</option>`)
+                    .join('');
+            }
+            if (!bacnetLocalIpInput.value && ifaces.length) {
+                const lanIface = ifaces.find(i => i.cidr.startsWith('192.168.')) || ifaces[0];
+                bacnetLocalIpInput.value = lanIface.cidr;
+            }
+        } catch (err) {
+            console.warn('Could not load local interfaces:', err);
+        }
+    };
 
     window.bacnetDiscover = async function () {
         bacnetBtn.disabled = true;
         bacnetBtn.textContent = 'Scanning...';
-        bacnetStatus.textContent = 'Sending Who-Is broadcast...';
+        const localIp = (bacnetLocalIpInput?.value || '').trim();
+        const port = parseInt(bacnetPortInput?.value || '47808', 10) || 47808;
+        bacnetStatus.textContent = `Sending Who-Is broadcast via ${localIp || 'default interface'}:${port}...`;
         bacnetBody.innerHTML = '';
         try {
-            const res = await axios.post('/api/bacnet/discover');
+            const res = await axios.post('/api/bacnet/discover', {
+                local_ip: localIp,
+                port: port
+            });
             renderBacnetDevices(res.data.devices || []);
         } catch (err) {
             bacnetStatus.textContent = 'Discovery failed: ' + (err.response?.data?.error || err.message);
@@ -1225,7 +1255,6 @@ deviceNameInput.disabled = false;
         }
     };
     bacnetBtn?.addEventListener('click', window.bacnetDiscover);
-
     function renderBacnetDevices(devices) {
         bacnetBody.innerHTML = '';
         if (!devices.length) {
@@ -1243,7 +1272,9 @@ deviceNameInput.disabled = false;
                 tr.querySelector('input').checked = true;
                 document.getElementById('bacnetDeviceId').value = d.device_id;
                 document.getElementById('bacnetHost').value = d.address;
-                if (!deviceNameInput.value) deviceNameInput.value = d.name || ('BACnet-' + d.device_id);
+if (!deviceNameInput.value || deviceNameInput.value === '-') {
+    deviceNameInput.value = (d.name && d.name !== '-') ? d.name : ('BACnet_' + d.device_id);
+}
             });
             bacnetBody.appendChild(tr);
         });
