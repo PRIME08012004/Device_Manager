@@ -1611,10 +1611,21 @@
                             </div>
                         </div>
 
-                        <div id="bacnetFields" class="form-section">
+<div id="bacnetFields" class="form-section">
                             <div class="form-section-title">BACnet Settings</div>
-                            <div style="display:flex;align-items:center;gap:12px;margin-top:10px;">
-                                <button type="button" id="bacnetDiscoverBtn" class="btn-add" style="height:34px;">⟳ Rescan Network</button>
+                            <div class="form-grid" style="margin-top:10px;">
+                                <div class="fg">
+                                    <label for="bacnetLocalIp">Local Endpoint (IP / CIDR)</label>
+                                    <input type="text" id="bacnetLocalIp" list="bacnetLocalIpList" placeholder="e.g. 192.168.1.250/24">
+                                    <datalist id="bacnetLocalIpList"></datalist>
+                                </div>
+                                <div class="fg">
+                                    <label for="bacnetPort">Local UDP Port</label>
+                                    <input type="number" id="bacnetPort" value="47808" min="1" max="65535">
+                                </div>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:12px;margin-top:12px;">
+                                <button type="button" id="bacnetDiscoverBtn" class="btn-add" style="height:34px;">Discover Devices</button>
                                 <span id="bacnetStatus" style="font-size:11px;color:var(--text2);"></span>
                             </div>
                             <div class="form-section-title" style="margin-top:20px;">Discovered Devices</div>
@@ -1624,15 +1635,14 @@
                                         <tr><th>Device ID</th><th>Name</th><th>Vendor</th><th>Address</th><th style="text-align:center;">Select</th></tr>
                                     </thead>
                                     <tbody id="bacnetDeviceBody">
-                                        <tr><td colspan="5" style="text-align:center;color:var(--text2);">Click "Discover Devices"</td></tr>
+                                        <tr><td colspan="5" style="text-align:center;color:var(--text2);">Select local endpoint and click "Discover Devices"</td></tr>
                                     </tbody>
                                 </table>
                             </div>
-                            
+
                             <input type="hidden" id="bacnetDeviceId">
                             <input type="hidden" id="bacnetHost">
                         </div>
-
                         <!-- <div style="display:flex;gap:8px;margin-top:12px;">
                         <button type="button" id="saveConfigBtn2" class="btn-save-config" onclick="document.getElementById('saveConfigBtn').click()"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>Save Configuration</button>
                     </div> -->

@@ -20,11 +20,10 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
-import threading, time
+import inspect
 import BAC0
 from pathlib import Path
 from contextlib import contextmanager
-from flask import Flask, request, jsonify  # keep whatever else you already import
 import asyncio
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -837,6 +836,7 @@ def list_configs():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+
 @app.route('/api/influx/buckets', methods=['POST'])
 def influx_buckets():
     """Fetch bucket names from InfluxDB without storing the supplied token."""
@@ -1628,35 +1628,154 @@ def require_license_for_application():
         'message': 'Activate a valid NEU159 license to use this feature.',
     }), 402
 
-
-
 BAC0.log_level('error')   # quiet the verbose INFO logs
 
 _bacnet = None
+_bacnet_endpoint = None
 _bacnet_loop = asyncio.new_event_loop()
 threading.Thread(target=_bacnet_loop.run_forever, daemon=True).start()
 
-async def _bacnet_scan():
-    global _bacnet
-    if _bacnet is None:
-        _bacnet = BAC0.lite()                        # created inside the running loop
-    await _bacnet._discover(global_broadcast=True)   # Who-Is broadcast
-    await asyncio.sleep(5)                           # wait for I-Am replies
-    return [
-        {"device_id": d[3], "name": d[0], "vendor": d[1], "address": str(d[2])}
-        for d in _bacnet.devices
-    ]
+
+def _list_local_ipv4_cidrs():
+    """Return non-loopback IPv4 interface CIDRs on this controller (e.g. 192.168.1.250/24)."""
+    cidrs = []
+    try:
+        out = subprocess.check_output(['ip', '-4', '-o', 'addr', 'show'], text=True, timeout=5)
+        for line in out.splitlines():
+            parts = line.split()
+            if 'inet' in parts:
+                idx = parts.index('inet')
+                iface = parts[1]
+                cidr = parts[idx + 1]
+                if not cidr.startswith('127.'):
+                    cidrs.append({'iface': iface, 'cidr': cidr})
+    except Exception:
+        pass
+    return cidrs
+
+
+@app.route('/api/bacnet/interfaces', methods=['GET'])
+def bacnet_interfaces():
+    return jsonify({'interfaces': _list_local_ipv4_cidrs()})
+
+
+async def _bacnet_scan(local_ip=None, local_port=47808):
+    global _bacnet, _bacnet_endpoint
+
+    # Default to first non-loopback IPv4 CIDR if not explicitly provided
+    if not local_ip:
+        ifaces = _list_local_ipv4_cidrs()
+        local_ip = ifaces[0]['cidr'] if ifaces else None
+
+    target_endpoint = (local_ip, int(local_port))
+
+    # Re-initialize BAC0 if local endpoint changed or not yet started
+    if _bacnet is None or _bacnet_endpoint != target_endpoint:
+        if _bacnet is not None:
+            try:
+                _bacnet.disconnect()
+            except Exception:
+                pass
+            _bacnet = None
+        kwargs = {'port': int(local_port)}
+        if local_ip:
+            kwargs['ip'] = local_ip
+        _bacnet = BAC0.lite(**kwargs)
+        _bacnet_endpoint = target_endpoint
+        await asyncio.sleep(1.5)
+
+    await _bacnet._discover(global_broadcast=True)
+    await asyncio.sleep(3)
+
+    # Raw Who-Is / I-Am replies live in discoveredDevices (dict keyed by (name, vendor, address, device_id))
+    raw = getattr(_bacnet, 'discoveredDevices', None) or {}
+    results = []
+    seen = set()
+
+    if isinstance(raw, dict):
+        for key, info in raw.items():
+            if isinstance(key, tuple) and len(key) >= 4:
+                name, vendor, addr, dev_obj = key[0], key[1], str(key[2]), key[3]
+            elif isinstance(info, dict):
+                dev_obj = info.get('device_id') or info.get('object_instance') or key
+                name = info.get('name') or info.get('object_name') or '-'
+                vendor = info.get('vendor') or info.get('vendor_name') or '-'
+                addr = str(info.get('address') or '')
+            else:
+                continue
+
+            # Extract numeric instance from tuple (8, 3) or 'device:3'
+            if isinstance(dev_obj, (tuple, list)) and len(dev_obj) >= 2:
+                dev_id = int(dev_obj[1])
+            elif isinstance(dev_obj, str) and ':' in dev_obj:
+                dev_id = int(dev_obj.split(':')[1])
+            else:
+                dev_id = int(dev_obj)
+
+            # Skip BAC0's own local simulator instance (599999)
+            if dev_id == 599999:
+                continue
+
+# Fetch real objectName and vendorName via BACpypes3 read_property
+            if not name or name == '-':
+                for prop_query in (f"{addr} device:{dev_id} objectName", f"{addr} device,{dev_id} objectName"):
+                    try:
+                        val = await _bacnet.read(prop_query)
+                        if val:
+                            name = str(val)
+                            break
+                    except Exception:
+                        pass
+                if not name or name == '-':
+                    try:
+                        from bacpypes3.pdu import Address
+                        from bacpypes3.primitivedata import ObjectIdentifier
+                        val = await _bacnet.this_application.app.read_property(
+                            Address(addr), ObjectIdentifier(f"device,{dev_id}"), "object-name"
+                        )
+                        if val:
+                            name = str(val)
+                    except Exception:
+                        name = f"BACnet_{dev_id}"
+
+            if not vendor or vendor == 'unknown':
+                try:
+                    from bacpypes3.pdu import Address
+                    from bacpypes3.primitivedata import ObjectIdentifier
+                    v_val = await _bacnet.this_application.app.read_property(
+                        Address(addr), ObjectIdentifier(f"device,{dev_id}"), "vendor-name"
+                    )
+                    if v_val:
+                        vendor = str(v_val)
+                except Exception:
+                    vendor = "unknown"
+            if dev_id not in seen:
+                seen.add(dev_id)
+                results.append({
+                    'device_id': dev_id,
+                    'name': str(name),
+                    'vendor': str(vendor),
+                    'address': addr,
+                })
+    return results
+
 
 @app.route('/api/bacnet/discover', methods=['POST'])
 def bacnet_discover():
     try:
-        future = asyncio.run_coroutine_threadsafe(_bacnet_scan(), _bacnet_loop)
-        return jsonify({"devices": future.result(timeout=30)})
+        data = request.get_json(silent=True) or {}
+        local_ip = (data.get('local_ip') or '').strip() or None
+        local_port = int(data.get('port') or 47808)
+        future = asyncio.run_coroutine_threadsafe(
+            _bacnet_scan(local_ip=local_ip, local_port=local_port),
+            _bacnet_loop
+        )
+        return jsonify({'devices': future.result(timeout=30)})
     except Exception as e:
         app.logger.exception('BACnet discovery failed')
-        return jsonify({"error": str(e) or repr(e)}), 500
+        return jsonify({'error': str(e) or repr(e)}), 500
 
-    
+
 if __name__ == '__main__':
     print('Starting Device UI server on http://0.0.0.0:2999/')
     app.run(host='0.0.0.0', port=2999, debug=False)
