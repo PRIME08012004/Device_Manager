@@ -1659,7 +1659,8 @@ def bacnet_interfaces():
     return jsonify({'interfaces': _list_local_ipv4_cidrs()})
 
 
-async def _bacnet_scan(local_ip=None, local_port=47808):
+async def _bacnet_ensure(local_ip=None, local_port=47808):
+    """Start (or restart) the shared BAC0 stack on the requested local endpoint."""
     global _bacnet, _bacnet_endpoint
 
     # Default to first non-loopback IPv4 CIDR if not explicitly provided
@@ -1683,6 +1684,13 @@ async def _bacnet_scan(local_ip=None, local_port=47808):
         _bacnet = BAC0.lite(**kwargs)
         _bacnet_endpoint = target_endpoint
         await asyncio.sleep(1.5)
+    return _bacnet
+
+
+async def _bacnet_scan(local_ip=None, local_port=47808):
+    global _bacnet, _bacnet_endpoint
+
+    await _bacnet_ensure(local_ip, local_port)
 
     await _bacnet._discover(global_broadcast=True)
     await asyncio.sleep(3)
@@ -1773,6 +1781,136 @@ def bacnet_discover():
         return jsonify({'devices': future.result(timeout=30)})
     except Exception as e:
         app.logger.exception('BACnet discovery failed')
+        return jsonify({'error': str(e) or repr(e)}), 500
+
+
+# ── BACnet object (parameter) listing ──────────────────────────────────────
+# Only "point-like" objects are offered for selection.
+_BACNET_POINT_TYPES = {
+    'analogInput': 'AI', 'analogOutput': 'AO', 'analogValue': 'AV',
+    'binaryInput': 'BI', 'binaryOutput': 'BO', 'binaryValue': 'BV',
+    'multiStateInput': 'MSI', 'multiStateOutput': 'MSO', 'multiStateValue': 'MSV',
+}
+
+
+def _bacnet_norm_type(t):
+    """'analog-input' / 'analogInput' -> 'analogInput'."""
+    s = str(t).strip()
+    if '-' in s:
+        parts = s.split('-')
+        s = parts[0] + ''.join(p[:1].upper() + p[1:] for p in parts[1:])
+    return s
+
+
+def _bacnet_parse_oid(item):
+    """Accepts ('analogInput', 1), ('analog-input', 1), 'analog-input,1' or 'analogInput:1'."""
+    if isinstance(item, (tuple, list)) and len(item) >= 2:
+        return _bacnet_norm_type(item[0]), int(item[1])
+    text = str(item).strip().strip('()')
+    sep = ',' if ',' in text else ':'
+    t, i = text.split(sep, 1)
+    return _bacnet_norm_type(t.strip(" '\"")), int(i.strip(" '\""))
+
+
+def _bacnet_json_value(v):
+    import math
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, int):
+        return int(v)
+    if isinstance(v, float):
+        return float(v) if math.isfinite(v) else None
+    return str(v)
+
+
+async def _bacnet_read_object_list(addr, dev_id):
+    query = f"{addr} device:{dev_id} objectList"
+    try:
+        lst = await _bacnet.read(query)
+        if lst:
+            return list(lst)
+    except Exception:
+        pass
+    # Device without segmentation support: read the array one element at a time
+    count = await _bacnet.read(query, arr_index=0)
+    out = []
+    for i in range(1, int(count) + 1):
+        out.append(await _bacnet.read(query, arr_index=i))
+    return out
+
+
+async def _bacnet_read_point(sem, addr, obj_type, inst):
+    info = {
+        'object_type': obj_type,
+        'short': _BACNET_POINT_TYPES.get(obj_type, obj_type),
+        'instance': inst,
+        'name': '',
+        'description': '',
+        'units': '',
+        'present_value': None,
+    }
+    base = f"{addr} {obj_type} {inst} "
+    props = [('name', 'objectName'), ('description', 'description'), ('present_value', 'presentValue')]
+    if obj_type.startswith('analog'):
+        props.append(('units', 'units'))
+    async with sem:
+        for key, prop in props:
+            try:
+                val = await _bacnet.read(base + prop, timeout=5)
+                val = _bacnet_json_value(val)
+                if key == 'present_value':
+                    info[key] = val
+                else:
+                    info[key] = '' if val is None else str(val)
+            except Exception:
+                pass
+    if not info['name']:
+        info['name'] = f"{info['short']}_{inst}"
+    return info
+
+
+async def _bacnet_list_objects(address, dev_id, local_ip=None, local_port=47808):
+    await _bacnet_ensure(local_ip, local_port)
+    raw = await _bacnet_read_object_list(address, dev_id)
+
+    points = []
+    for item in raw:
+        try:
+            t, i = _bacnet_parse_oid(item)
+        except Exception:
+            continue
+        if t in _BACNET_POINT_TYPES:
+            points.append((t, i))
+
+    sem = asyncio.Semaphore(8)
+    results = await asyncio.gather(*[_bacnet_read_point(sem, address, t, i) for t, i in points])
+    order = list(_BACNET_POINT_TYPES.keys())
+    results.sort(key=lambda r: (order.index(r['object_type']), r['instance']))
+    return results
+
+
+@app.route('/api/bacnet/objects', methods=['POST'])
+def bacnet_objects():
+    try:
+        data = request.get_json(silent=True) or {}
+        address = str(data.get('address') or '').strip()
+        if not address:
+            return jsonify({'error': 'Device address is required'}), 400
+        try:
+            dev_id = int(data.get('device_id'))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Valid device_id is required'}), 400
+        local_ip = (data.get('local_ip') or '').strip() or None
+        local_port = int(data.get('port') or 47808)
+        future = asyncio.run_coroutine_threadsafe(
+            _bacnet_list_objects(address, dev_id, local_ip=local_ip, local_port=local_port),
+            _bacnet_loop
+        )
+        return jsonify({'objects': future.result(timeout=180)})
+    except Exception as e:
+        app.logger.exception('BACnet object listing failed')
         return jsonify({'error': str(e) or repr(e)}), 500
 
 
