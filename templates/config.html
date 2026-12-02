@@ -1188,6 +1188,13 @@
 
         #bacnetDeviceBody tr.selected td { background: rgba(99,102,241,.2); }
         #bacnetDeviceBody tr { cursor: pointer; }
+        #bacnetFieldsSection { display: none; }
+        #bacnetObjBody tr { cursor: pointer; }
+        #bacnetObjBody tr.picked td { background: rgba(99,102,241,.15); }
+        .bacnet-toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin:10px 0; }
+        .bacnet-toolbar .fg { min-width:160px; }
+        #bacnetObjScroll { max-height:420px; overflow:auto; }
+        .bacnet-device-chip { display:inline-block; padding:4px 10px; border-radius:6px; font-size:12px; background:rgba(99,102,241,.15); }
     </style>
     <link rel="stylesheet" href="{{ request.script_root }}/static/dark.css">
     <script>window.BASE = "{{ request.script_root }}";</script>
@@ -1640,6 +1647,10 @@
                                 </table>
                             </div>
 
+                            <div style="display:flex;align-items:center;gap:12px;margin-top:12px;">
+                                <button type="button" id="bacnetSelectParamsBtn" class="btn-add" style="height:34px;" disabled>Select Parameters &rarr;</button>
+                                <span id="bacnetSelectHint" style="font-size:11px;color:var(--text2);">Select a device above to choose its objects.</span>
+                            </div>
                             <input type="hidden" id="bacnetDeviceId">
                             <input type="hidden" id="bacnetHost">
                         </div>
@@ -1766,6 +1777,46 @@
                                     </tr>
                                 </thead>
                                 <tbody id="fieldsTable"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                
+                    <!-- BACnet: object picker -->
+                    <div id="bacnetFieldsSection" style="display:none;margin-top:14px;">
+                        <div class="form-section">
+                            <div class="form-section-title">BACnet Objects</div>
+                            <div style="margin-bottom:8px;">Device: <span id="bacnetDeviceChip" class="bacnet-device-chip">none selected</span></div>
+                            <div class="bacnet-toolbar">
+                                <div class="fg"><label for="bacnetObjSearch">Search</label><input type="text" id="bacnetObjSearch" placeholder="name / description / instance"></div>
+                                <div class="fg"><label for="bacnetObjType">Object Type</label>
+                                    <select id="bacnetObjType"><option value="">All</option></select></div>
+                                <div class="fg"><label>&nbsp;</label><button type="button" id="bacnetObjReloadBtn" class="btn-add">Reload Objects</button></div>
+                                <div class="fg"><label>&nbsp;</label><button type="button" id="bacnetObjAddBtn" class="btn-add" disabled>+ Add Selected (0)</button></div>
+                            </div>
+                            <div id="bacnetObjStatus" style="font-size:11px;color:var(--text2);margin-bottom:6px;"></div>
+                            <div class="table-wrap" id="bacnetObjScroll">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="text-align:center;"><input type="checkbox" id="bacnetObjAll" title="Select all visible"></th>
+                                            <th>Type</th><th>Instance</th><th>Name</th><th>Present Value</th><th>Units</th><th>Description</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="bacnetObjBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div class="form-section-title">Selected BACnet Parameters</div>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th style="text-align:center;">Enable</th>
+                                        <th>Field Name</th><th>Object</th><th>Units</th>
+                                        <th style="text-align:center;">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="bacnetFieldsTable"></tbody>
                             </table>
                         </div>
                     </div>
