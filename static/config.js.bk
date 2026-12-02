@@ -152,8 +152,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (typeof renderLiveMetricsBody === 'function') renderLiveMetricsBody(null);
                 configForm.reset();
                 toggleProtocolFields('');
-                currentRegisters = []; currentFields = []; currentTags = []; currentInflux = [];
-                renderRegisters(); renderFields(); renderTags(); renderInflux();
+                currentRegisters = []; currentFields = []; currentTags = []; currentInflux = []; currentBacnetFields = [];
+                renderRegisters(); renderFields(); renderTags(); renderInflux(); if (typeof window._renderBacnetFields === 'function') window._renderBacnetFields();
                 document.getElementById('hdr-name').textContent = 'Select a device';
                 document.getElementById('hdr-status').style.display = 'none';
                 document.getElementById('hdr-info').textContent = 'Configure or create a new device below';
@@ -494,6 +494,7 @@ startLiveDataPolling();
     const loadInfluxBucketsBtn = document.getElementById('loadInfluxBucketsBtn');
     const modbusRegistersSection = document.getElementById('modbusRegistersSection');
     const snmpFieldsSection = document.getElementById('snmpFieldsSection');
+    const bacnetFieldsSection = document.getElementById('bacnetFieldsSection');
 
     if (!configForm || !registersTable || !fieldsTable || !tagsTable || !byteOrderLabel || !byteOrderWarning || !regAddress || !editingConfigNameInput || !deviceNameInput || !addRegisterBtn || !addFieldBtn || !cancelEditBtn || !editingRegisterIndexInput || !editingFieldIndexInput || !registerTypeSelect || !byteOrderGroup || !dataTypeGroup || !scaleGroup || !addTagBtn || !editingTagIndexInput || !influxUrls || !influxToken || !influxOrg || !influxBucket || !modbusRegistersSection || !snmpFieldsSection) {
         console.error('Required DOM elements are missing');
@@ -513,6 +514,7 @@ startLiveDataPolling();
 
     let currentRegisters = [];
     let currentFields = [];
+    let currentBacnetFields = [];   // [{name, object_type, short, instance, units, enabled}]
     let currentTags = [];
     let currentInflux = [];
 
@@ -1026,6 +1028,12 @@ startLiveDataPolling();
             data.parity = configForm.parity.value;
             data.stop_bits = parseInt(configForm.stop_bits.value);
             data.slave_id = parseInt(configForm.slave_id.value);
+        } else if (data.protocol === 'bacnet') {
+            data.host = document.getElementById('bacnetHost').value;
+            data.device_id = parseInt(document.getElementById('bacnetDeviceId').value);
+            data.local_ip = (document.getElementById('bacnetLocalIp').value || '').trim();
+            data.local_port = parseInt(document.getElementById('bacnetPort').value || '47808', 10);
+            data.bacnet_objects = currentBacnetFields.filter(f => f.enabled !== false);
         } else if (data.protocol === 'snmp') {
             data.host = document.querySelector('#snmpFields input[name="host"]').value;
             data.port = parseInt(document.querySelector('#snmpFields input[name="port"]').value);
@@ -1170,7 +1178,7 @@ deviceNameInput.disabled = false;
 	    const uploadMibBtn = document.getElementById('uploadMibBtn');
         const browseMibsBtn = document.getElementById('browseMibsBtn');
 
-	[tcpFields, rtuFields, snmpFields, bacnetFields, modbusRegistersSection, snmpFieldsSection, uploadMibBtn, browseMibsBtn].forEach(el => {
+	[tcpFields, rtuFields, snmpFields, bacnetFields, modbusRegistersSection, snmpFieldsSection, bacnetFieldsSection, uploadMibBtn, browseMibsBtn].forEach(el => {
             if (el) el.style.setProperty('display', 'none', 'important');
         });
 
@@ -1190,6 +1198,7 @@ deviceNameInput.disabled = false;
             if (browseMibsBtn) browseMibsBtn.style.setProperty('display', 'inline-block', 'important');
 } else if (protocol === 'bacnet') {
             if (bacnetFields) bacnetFields.style.setProperty('display', 'block', 'important');
+            if (bacnetFieldsSection) bacnetFieldsSection.style.setProperty('display', 'block', 'important');
             if (slaveIdField) slaveIdField.style.setProperty('display', 'none', 'important');
             if (typeof window.loadBacnetInterfaces === 'function') {
                 window.loadBacnetInterfaces().then(() => {
@@ -1272,6 +1281,8 @@ deviceNameInput.disabled = false;
                 tr.querySelector('input').checked = true;
                 document.getElementById('bacnetDeviceId').value = d.device_id;
                 document.getElementById('bacnetHost').value = d.address;
+                window._bacnetSelectedDevice = { device_id: d.device_id, address: d.address, name: d.name, vendor: d.vendor };
+                if (typeof window.onBacnetDeviceSelected === 'function') window.onBacnetDeviceSelected(d);
 if (!deviceNameInput.value || deviceNameInput.value === '-') {
     deviceNameInput.value = (d.name && d.name !== '-') ? d.name : ('BACnet_' + d.device_id);
 }
@@ -1281,6 +1292,215 @@ if (!deviceNameInput.value || deviceNameInput.value === '-') {
     }
     toggleProtocolFields(document.getElementById('protocol').value);
 
+
+    // =========================================================
+    // BACnet: select device -> pick objects (parameters)
+    // =========================================================
+    const bacnetSelectParamsBtn = document.getElementById('bacnetSelectParamsBtn');
+    const bacnetSelectHint = document.getElementById('bacnetSelectHint');
+    const bacnetObjBody = document.getElementById('bacnetObjBody');
+    const bacnetObjStatus = document.getElementById('bacnetObjStatus');
+    const bacnetObjSearch = document.getElementById('bacnetObjSearch');
+    const bacnetObjTypeSel = document.getElementById('bacnetObjType');
+    const bacnetObjAll = document.getElementById('bacnetObjAll');
+    const bacnetObjAddBtn = document.getElementById('bacnetObjAddBtn');
+    const bacnetObjReloadBtn = document.getElementById('bacnetObjReloadBtn');
+    const bacnetFieldsTable = document.getElementById('bacnetFieldsTable');
+    const bacnetDeviceChip = document.getElementById('bacnetDeviceChip');
+
+    let bacnetObjects = [];                 // all objects read from the selected device
+    let bacnetPicked = new Set();           // keys "type:instance" ticked in the picker
+    let bacnetObjectsLoadedFor = null;      // device key the list belongs to
+
+    const bacnetKey = o => `${o.object_type}:${o.instance}`;
+    const escHtml = v => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    const bacnetDevKey = d => d ? `${d.device_id}@${d.address}` : null;
+
+    window.onBacnetDeviceSelected = (d) => {
+        if (bacnetSelectParamsBtn) bacnetSelectParamsBtn.disabled = false;
+        if (bacnetSelectHint) bacnetSelectHint.textContent = `Selected: ${d.name || ('BACnet_' + d.device_id)} (ID ${d.device_id}, ${d.address})`;
+    };
+
+    function goToFieldsTab() {
+        document.querySelectorAll('.tab-item').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+        document.querySelector('[data-tab="registers"]')?.classList.add('active');
+        document.getElementById('tab-registers')?.classList.add('active');
+    }
+
+    function renderBacnetTypeOptions() {
+        const types = [...new Set(bacnetObjects.map(o => o.object_type))];
+        const cur = bacnetObjTypeSel.value;
+        bacnetObjTypeSel.innerHTML = '<option value="">All</option>' +
+            types.map(t => `<option value="${escHtml(t)}">${escHtml(t)}</option>`).join('');
+        bacnetObjTypeSel.value = types.includes(cur) ? cur : '';
+    }
+
+    function bacnetVisibleObjects() {
+        const q = (bacnetObjSearch.value || '').trim().toLowerCase();
+        const t = bacnetObjTypeSel.value;
+        return bacnetObjects.filter(o => {
+            if (t && o.object_type !== t) return false;
+            if (!q) return true;
+            return `${o.name} ${o.description} ${o.short} ${o.instance} ${o.units}`.toLowerCase().includes(q);
+        });
+    }
+
+    function updateBacnetAddBtn() {
+        const n = bacnetPicked.size;
+        bacnetObjAddBtn.textContent = `+ Add Selected (${n})`;
+        bacnetObjAddBtn.disabled = n === 0;
+    }
+
+    function renderBacnetObjects() {
+        bacnetObjBody.innerHTML = '';
+        const list = bacnetVisibleObjects();
+        if (!list.length) {
+            bacnetObjBody.innerHTML = '<tr><td colspan="7" style="text-align:center;opacity:.7;">No objects to show.</td></tr>';
+        }
+        const already = new Set(currentBacnetFields.map(bacnetKey));
+        list.forEach(o => {
+            const key = bacnetKey(o);
+            const added = already.has(key);
+            const tr = document.createElement('tr');
+            if (bacnetPicked.has(key)) tr.classList.add('picked');
+            tr.innerHTML = `
+                <td style="text-align:center;"><input type="checkbox" ${bacnetPicked.has(key) ? 'checked' : ''} ${added ? 'disabled' : ''}></td>
+                <td>${escHtml(o.short)} <span style="opacity:.6;font-size:10px;">${escHtml(o.object_type)}</span></td>
+                <td>${o.instance}</td>
+                <td>${escHtml(o.name)}${added ? ' <span style="opacity:.6;font-size:10px;">(added)</span>' : ''}</td>
+                <td>${o.present_value === null || o.present_value === undefined ? '-' : escHtml(o.present_value)}</td>
+                <td>${escHtml(o.units) || '-'}</td>
+                <td>${escHtml(o.description) || '-'}</td>`;
+            const cb = tr.querySelector('input');
+            const toggle = (on) => {
+                if (added) return;
+                if (on) bacnetPicked.add(key); else bacnetPicked.delete(key);
+                cb.checked = on;
+                tr.classList.toggle('picked', on);
+                updateBacnetAddBtn();
+            };
+            cb.addEventListener('click', ev => { ev.stopPropagation(); toggle(cb.checked); });
+            tr.addEventListener('click', () => toggle(!cb.checked));
+            bacnetObjBody.appendChild(tr);
+        });
+        bacnetObjStatus.textContent = bacnetObjects.length
+            ? `${list.length} of ${bacnetObjects.length} object(s) shown. Tick the ones you want and click "Add Selected".`
+            : bacnetObjStatus.textContent;
+        updateBacnetAddBtn();
+    }
+
+    function renderBacnetFields() {
+        bacnetFieldsTable.innerHTML = '';
+        if (!currentBacnetFields.length) {
+            bacnetFieldsTable.innerHTML = '<tr><td colspan="5" style="text-align:center;opacity:.7;">No BACnet parameters added yet.</td></tr>';
+            return;
+        }
+        currentBacnetFields.forEach((f, index) => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td class="p-3 text-center"><input type="checkbox" class="bacnet-enable" data-index="${index}" ${f.enabled === false ? '' : 'checked'}></td>
+                <td class="p-3"><input type="text" class="bacnet-name border p-1 text-xs w-full" data-index="${index}" value="${escHtml(f.name)}"></td>
+                <td class="p-3">${escHtml(f.short)}:${f.instance} <span style="opacity:.6;font-size:10px;">${escHtml(f.object_type)}</span></td>
+                <td class="p-3">${escHtml(f.units) || '-'}</td>
+                <td class="p-3"><button type="button" class="bg-red-500 text-white px-3 py-1 rounded-md hover:bg-red-600" onclick="deleteBacnetField(${index})">Delete</button></td>`;
+            bacnetFieldsTable.appendChild(tr);
+        });
+    }
+    // keep the model in sync with inline edits
+    bacnetFieldsTable?.addEventListener('input', ev => {
+        const i = parseInt(ev.target.dataset.index);
+        if (isNaN(i) || !currentBacnetFields[i]) return;
+        if (ev.target.classList.contains('bacnet-name')) currentBacnetFields[i].name = ev.target.value;
+    });
+    bacnetFieldsTable?.addEventListener('change', ev => {
+        const i = parseInt(ev.target.dataset.index);
+        if (isNaN(i) || !currentBacnetFields[i]) return;
+        if (ev.target.classList.contains('bacnet-enable')) currentBacnetFields[i].enabled = ev.target.checked;
+    });
+    window.deleteBacnetField = (index) => {
+        currentBacnetFields.splice(index, 1);
+        renderBacnetFields();
+        renderBacnetObjects();
+    };
+
+    async function loadBacnetObjects(force) {
+        const dev = window._bacnetSelectedDevice;
+        if (!dev) { alert('Select a BACnet device first'); return; }
+        bacnetDeviceChip.textContent = `${dev.name || ('BACnet_' + dev.device_id)} - ID ${dev.device_id} - ${dev.address}`;
+        const key = bacnetDevKey(dev);
+        if (!force && bacnetObjectsLoadedFor === key && bacnetObjects.length) { renderBacnetObjects(); return; }
+
+        if (bacnetObjectsLoadedFor !== key) {
+            // different device than before: old picks / added parameters no longer apply
+            bacnetPicked.clear();
+            currentBacnetFields = [];
+            renderBacnetFields();
+        }
+        bacnetObjects = [];
+        bacnetObjBody.innerHTML = '';
+        bacnetObjReloadBtn.disabled = true;
+        bacnetObjStatus.textContent = 'Reading object list from device (this can take a while for large devices)...';
+        try {
+            const res = await axios.post('/api/bacnet/objects', {
+                device_id: dev.device_id,
+                address: dev.address,
+                local_ip: (bacnetLocalIpInput?.value || '').trim(),
+                port: parseInt(bacnetPortInput?.value || '47808', 10) || 47808
+            }, { timeout: 190000 });
+            bacnetObjects = res.data.objects || [];
+            bacnetObjectsLoadedFor = key;
+            renderBacnetTypeOptions();
+            if (!bacnetObjects.length) bacnetObjStatus.textContent = 'No AI/AO/AV/BI/BO/BV/MSI/MSO/MSV objects found on this device.';
+            renderBacnetObjects();
+        } catch (err) {
+            bacnetObjStatus.textContent = 'Failed to read objects: ' + (err.response?.data?.error || err.message);
+        } finally {
+            bacnetObjReloadBtn.disabled = false;
+        }
+    }
+
+    bacnetSelectParamsBtn?.addEventListener('click', () => {
+        if (!window._bacnetSelectedDevice) { alert('Select a BACnet device first'); return; }
+        goToFieldsTab();
+        loadBacnetObjects(false);
+    });
+    bacnetObjReloadBtn?.addEventListener('click', () => loadBacnetObjects(true));
+    bacnetObjSearch?.addEventListener('input', renderBacnetObjects);
+    bacnetObjTypeSel?.addEventListener('change', renderBacnetObjects);
+    bacnetObjAll?.addEventListener('change', () => {
+        const already = new Set(currentBacnetFields.map(bacnetKey));
+        bacnetVisibleObjects().forEach(o => {
+            const k = bacnetKey(o);
+            if (already.has(k)) return;
+            if (bacnetObjAll.checked) bacnetPicked.add(k); else bacnetPicked.delete(k);
+        });
+        renderBacnetObjects();
+    });
+    bacnetObjAddBtn?.addEventListener('click', () => {
+        const have = new Set(currentBacnetFields.map(bacnetKey));
+        const usedNames = new Set(currentBacnetFields.map(f => f.name));
+        let added = 0;
+        bacnetObjects.forEach(o => {
+            const k = bacnetKey(o);
+            if (!bacnetPicked.has(k) || have.has(k)) return;
+            let name = (o.name || `${o.short}_${o.instance}`).trim().replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^_+|_+$/g, '') || `${o.short}_${o.instance}`;
+            if (usedNames.has(name)) name = `${name}_${o.short}${o.instance}`;
+            usedNames.add(name);
+            currentBacnetFields.push({
+                name, object_type: o.object_type, short: o.short,
+                instance: o.instance, units: o.units || '', enabled: true
+            });
+            added++;
+        });
+        bacnetPicked.clear();
+        bacnetObjAll.checked = false;
+        renderBacnetFields();
+        renderBacnetObjects();
+        bacnetObjStatus.textContent = `${added} parameter(s) added.`;
+    });
+    renderBacnetFields();
+    window._renderBacnetFields = renderBacnetFields;
 
     // mbMapping: { registerName: modbusAddress }
     let mbMapping = {};

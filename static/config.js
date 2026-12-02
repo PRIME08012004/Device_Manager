@@ -235,6 +235,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 configForm.priv_protocol.value = data.priv_protocol || '';
                 configForm.priv_password.value = data.priv_password || '';
                 toggleSnmpV3Fields();
+            } else if (data.protocol === 'bacnet') {
+                document.getElementById('bacnetHost').value = data.host || '';
+                document.getElementById('bacnetDeviceId').value = data.device_id || '';
+                if (data.local_ip) document.getElementById('bacnetLocalIp').value = data.local_ip;
+                window._bacnetSelectedDevice = { device_id: data.device_id, address: data.host, name: data.name, vendor: '' };
+                if (typeof window.onBacnetDeviceSelected === 'function') window.onBacnetDeviceSelected(window._bacnetSelectedDevice);
+                currentBacnetFields = Array.isArray(data.bacnet_objects) ? data.bacnet_objects : [];
+                if (typeof window._renderBacnetFields === 'function') window._renderBacnetFields();
             }
 
             if (data.registers && Array.isArray(data.registers)) {
@@ -686,6 +694,12 @@ startLiveDataPolling();
             else { const port = parseInt(portValue); if (isNaN(port) || port <= 0 || port > 65535) errors.push('Port must be a valid number between 1 and 65535 for Modbus TCP'); }
         } else if (protocol === 'rtu') {
             if (!configForm.controller.value.trim()) errors.push('Controller is required for Modbus RTU');
+        } else if (protocol === 'bacnet') {
+            if (!document.getElementById('bacnetDeviceId').value || !document.getElementById('bacnetHost').value) errors.push('Select a BACnet device first');
+            if (currentBacnetFields.filter(f => f.enabled !== false).length === 0) errors.push('Add at least one BACnet parameter (Select Parameters)');
+            const bnNames = currentBacnetFields.filter(f => f.enabled !== false).map(f => f.name);
+            if (bnNames.some(n => !/^[A-Za-z0-9_.-]+$/.test(n))) errors.push('BACnet parameter names may only contain letters, digits, _ . -');
+            if (new Set(bnNames).size !== bnNames.length) errors.push('BACnet parameter names must be unique');
         } else if (protocol === 'snmp') {
             const hostField = document.querySelector('#snmpFields input[name="host"]');
             const portField = document.querySelector('#snmpFields input[name="port"]');
@@ -1317,6 +1331,15 @@ if (!deviceNameInput.value || deviceNameInput.value === '-') {
     const bacnetDevKey = d => d ? `${d.device_id}@${d.address}` : null;
 
     window.onBacnetDeviceSelected = (d) => {
+        const k = bacnetDevKey(d);
+        if (window._bacnetFieldsOwner && window._bacnetFieldsOwner !== k) {
+            // a different device was picked: previous device's objects/parameters no longer apply
+            bacnetPicked.clear(); bacnetObjects = []; bacnetObjectsLoadedFor = null;
+            currentBacnetFields = [];
+            renderBacnetFields();
+            bacnetObjBody.innerHTML = '';
+        }
+        window._bacnetFieldsOwner = k;
         if (bacnetSelectParamsBtn) bacnetSelectParamsBtn.disabled = false;
         if (bacnetSelectHint) bacnetSelectHint.textContent = `Selected: ${d.name || ('BACnet_' + d.device_id)} (ID ${d.device_id}, ${d.address})`;
     };
@@ -1431,7 +1454,7 @@ if (!deviceNameInput.value || deviceNameInput.value === '-') {
         const key = bacnetDevKey(dev);
         if (!force && bacnetObjectsLoadedFor === key && bacnetObjects.length) { renderBacnetObjects(); return; }
 
-        if (bacnetObjectsLoadedFor !== key) {
+        if (bacnetObjectsLoadedFor !== null && bacnetObjectsLoadedFor !== key) {
             // different device than before: old picks / added parameters no longer apply
             bacnetPicked.clear();
             currentBacnetFields = [];
