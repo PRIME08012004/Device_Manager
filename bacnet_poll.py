@@ -13,6 +13,7 @@ Usage (generated automatically by app.py):
 """
 import argparse
 import asyncio
+import os
 import socket
 import sys
 
@@ -122,8 +123,21 @@ def main():
     p.add_argument('--local-ip', default='')
     p.add_argument('--local-port', type=int, default=0)
     p.add_argument('--points', required=True)
+    p.add_argument('--max-seconds', type=int, default=20)
     a = p.parse_args()
-    sys.exit(asyncio.run(run(a)))
+    try:
+        # hard overall limit, well under Telegraf's exec timeout
+        code = asyncio.run(asyncio.wait_for(run(a), timeout=a.max_seconds))
+    except asyncio.TimeoutError:
+        print(f'timed out after {a.max_seconds}s (device unreachable or wrong address/port?)', file=sys.stderr)
+        code = 2
+    except Exception as e:
+        print(f'poller error: {e}', file=sys.stderr)
+        code = 1
+    # BAC0 can leave non-daemon threads running; exit now so Telegraf is never left waiting
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
 
 
 if __name__ == '__main__':
