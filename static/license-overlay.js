@@ -48,12 +48,12 @@
                 return;
             }
 
-            showOverlay();
             const statusResponse = await fetch('/api/usb/status', { cache: 'no-store' });
             const usbStatus = await readJson(statusResponse);
             showDiagnostics(usbStatus.diagnostics);
             state.textContent = usbStatus.message;
             if (usbStatus.state !== 'ready') {
+                showOverlay();
                 retrySoon();
                 return;
             }
@@ -71,6 +71,7 @@
             details.classList.remove('hidden');
             window.setTimeout(() => window.location.reload(), 900);
         } catch (error) {
+            showOverlay();
             state.textContent = error.message || 'Could not check the USB license.';
             retrySoon();
         }
