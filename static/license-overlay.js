@@ -30,6 +30,7 @@
 
     function showOverlay() {
         overlay.hidden = false;
+        overlay.style.display = 'flex';
         overlay.classList.remove('hidden');
         retry.focus();
     }
@@ -44,7 +45,7 @@
             const license = await readJson(licenseResponse);
             if (license.valid) {
                 overlay.hidden = true;
-                overlay.classList.add('hidden');
+                overlay.style.display = 'none';
                 return;
             }
 
