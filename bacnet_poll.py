@@ -17,6 +17,15 @@ import os
 import socket
 import sys
 
+import time
+_T0 = time.time()
+_LOG = []
+
+
+def note(msg):
+    _LOG.append(f'[{time.time() - _T0:5.1f}s] {msg}')
+
+
 TYPES = {
     'AI': 'analogInput', 'AO': 'analogOutput', 'AV': 'analogValue',
     'BI': 'binaryInput', 'BO': 'binaryOutput', 'BV': 'binaryValue',
@@ -68,8 +77,10 @@ def free_udp_port(ip):
 
 
 async def run(a):
+    note('importing BAC0')
     import BAC0
     BAC0.log_level('error')
+    note('BAC0 imported')
     points = parse_points(a.points)
 
     ip_only = (a.local_ip or '').split('/')[0]
@@ -78,8 +89,10 @@ async def run(a):
     kwargs = {'port': port}
     if a.local_ip:
         kwargs['ip'] = a.local_ip
+    note(f'starting BACnet stack {kwargs}')
     bacnet = BAC0.lite(**kwargs)
     await asyncio.sleep(1.0)
+    note('stack started, reading points')
 
     sem = asyncio.Semaphore(8)
     values = {}
@@ -87,14 +100,18 @@ async def run(a):
     async def read_one(obj_type, inst, name):
         async with sem:
             try:
-                raw = await bacnet.read(f'{a.address} {obj_type} {inst} presentValue', timeout=5)
+                raw = await asyncio.wait_for(
+                    bacnet.read(f'{a.address} {obj_type} {inst} presentValue', timeout=5), timeout=8)
                 num = to_number(raw)
                 if num is None:
-                    print(f'{name}: non-numeric value {raw!r}', file=sys.stderr)
+                    note(f'{name}: non-numeric value {raw!r}')
                 else:
                     values[name] = num
+                    note(f'{name}: ok {num}')
+            except asyncio.TimeoutError:
+                note(f'{name}: no answer from {a.address} within 8s')
             except Exception as e:
-                print(f'{name}: read failed: {e}', file=sys.stderr)
+                note(f'{name}: read failed: {type(e).__name__}: {e}')
 
     try:
         await asyncio.gather(*[read_one(t, i, n) for t, i, n in points])
@@ -109,6 +126,8 @@ async def run(a):
     if not values:
         print('no BACnet values could be read', file=sys.stderr)
         return 1
+    if len(values) < len(points):
+        print(f'warning: only {len(values)} of {len(points)} points could be read', file=sys.stderr)
     measurement = a.name.replace(',', '\\,').replace(' ', '\\ ')
     fields = ','.join(f'{k}={v}' for k, v in values.items())
     print(f'{measurement},device_id={a.device_id} {fields}')
@@ -124,6 +143,7 @@ def main():
     p.add_argument('--local-port', type=int, default=0)
     p.add_argument('--points', required=True)
     p.add_argument('--max-seconds', type=int, default=20)
+    p.add_argument('--debug', action='store_true')
     a = p.parse_args()
     try:
         # hard overall limit, well under Telegraf's exec timeout
@@ -134,6 +154,8 @@ def main():
     except Exception as e:
         print(f'poller error: {e}', file=sys.stderr)
         code = 1
+    if code != 0 or a.debug:
+        print(' | '.join(_LOG), file=sys.stderr)
     # BAC0 can leave non-daemon threads running; exit now so Telegraf is never left waiting
     sys.stdout.flush()
     sys.stderr.flush()
