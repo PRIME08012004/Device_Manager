@@ -5,7 +5,7 @@
     const details = document.getElementById('licenseOverlayDetails');
     const diagnosticSection = document.getElementById('licenseOverlayDiagnostics');
     const diagnosticData = document.getElementById('licenseOverlayDiagnosticData');
-    if (!overlay || !state || !retry || overlay.hidden) return;
+    if (!overlay || !state || !retry) return;
 
     let retryTimer = null;
 
@@ -28,6 +28,12 @@
         retryTimer = window.setTimeout(checkLicense, 5000);
     }
 
+    function showOverlay() {
+        overlay.hidden = false;
+        overlay.classList.remove('hidden');
+        retry.focus();
+    }
+
     async function checkLicense() {
         window.clearTimeout(retryTimer);
         retry.disabled = true;
@@ -42,6 +48,7 @@
                 return;
             }
 
+            showOverlay();
             const statusResponse = await fetch('/api/usb/status', { cache: 'no-store' });
             const usbStatus = await readJson(statusResponse);
             showDiagnostics(usbStatus.diagnostics);

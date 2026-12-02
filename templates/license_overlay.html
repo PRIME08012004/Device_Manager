@@ -1,5 +1,6 @@
 <div id="licenseOverlay"
      class="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+     hidden
      role="dialog" aria-modal="true" aria-labelledby="licenseOverlayTitle">
     <section class="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-800 p-7 text-slate-100 shadow-2xl">
         <div class="mb-5 text-center">
@@ -20,7 +21,7 @@
             <summary class="cursor-pointer font-semibold">USB license data read by the controller</summary>
             <pre id="licenseOverlayDiagnosticData" class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap"></pre>
         </details>
-        <button id="licenseOverlayRetry" type="button" autofocus
+        <button id="licenseOverlayRetry" type="button"
                 class="mt-5 w-full rounded-lg bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:cursor-wait disabled:opacity-60">
             Check USB license
         </button>
