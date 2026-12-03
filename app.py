@@ -756,6 +756,8 @@ def generate_telegraf_conf(data):
                '--device-id', str(int(data['device_id']))]
         if data.get('local_ip'):
             cmd += ['--local-ip', str(data['local_ip'])]
+        if data.get('local_port'):
+            cmd += ['--local-port', str(int(data['local_port']))]
         cmd += ['--points', ','.join(point_args)]
         conf += '[[inputs.exec]]\n'
         conf += '  commands = [' + json.dumps(' '.join(cmd)) + ']\n'
@@ -1966,6 +1968,81 @@ def bacnet_objects():
         return jsonify({'objects': future.result(timeout=180)})
     except Exception as e:
         app.logger.exception('BACnet object listing failed')
+        return jsonify({'error': str(e) or repr(e)}), 500
+
+
+# ── BACnet value polling (used by bacnet_poll.py / Telegraf) ───────────────
+def _bacnet_to_number(v):
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return 1.0 if v else 0.0
+    if isinstance(v, (int, float)):
+        import math
+        f = float(v)
+        return f if math.isfinite(f) else None
+    t = str(v).strip().lower()
+    if t in ('active', 'true', 'on'):
+        return 1.0
+    if t in ('inactive', 'false', 'off'):
+        return 0.0
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+async def _bacnet_read_values(address, points, local_ip=None, local_port=47808):
+    await _bacnet_ensure(local_ip, local_port)
+    sem = asyncio.Semaphore(8)
+    values, errors = {}, {}
+
+    async def one(obj_type, inst, name):
+        async with sem:
+            try:
+                raw = await asyncio.wait_for(
+                    _bacnet.read(f"{address} {obj_type} {inst} presentValue", timeout=5), timeout=8)
+                num = _bacnet_to_number(raw)
+                if num is None:
+                    errors[name] = f'non-numeric value {raw!r}'
+                else:
+                    values[name] = num
+            except asyncio.TimeoutError:
+                errors[name] = 'no answer within 8s'
+            except Exception as e:
+                errors[name] = f'{type(e).__name__}: {e}'
+
+    await asyncio.gather(*[one(t, i, n) for t, i, n in points])
+    return values, errors
+
+
+@app.route('/api/bacnet/read_values', methods=['POST'])
+def bacnet_read_values():
+    # Only the controller itself (Telegraf poller) may use this endpoint.
+    if request.remote_addr not in ('127.0.0.1', '::1'):
+        return jsonify({'error': 'forbidden'}), 403
+    try:
+        data = request.get_json(silent=True) or {}
+        address = str(data.get('address') or '').strip()
+        if not address:
+            return jsonify({'error': 'address is required'}), 400
+        points = []
+        for pt in data.get('points') or []:
+            short = pt.get('short')
+            if short not in BACNET_LONG_TYPES:
+                return jsonify({'error': f'unsupported object type {short!r}'}), 400
+            points.append((BACNET_LONG_TYPES[short], int(pt['instance']), str(pt['name'])))
+        if not points:
+            return jsonify({'error': 'no points given'}), 400
+        local_ip = (data.get('local_ip') or '').strip() or None
+        local_port = int(data.get('port') or 47808)
+        future = asyncio.run_coroutine_threadsafe(
+            _bacnet_read_values(address, points, local_ip=local_ip, local_port=local_port),
+            _bacnet_loop)
+        values, errors = future.result(timeout=25)
+        return jsonify({'values': values, 'errors': errors})
+    except Exception as e:
+        app.logger.exception('BACnet read_values failed')
         return jsonify({'error': str(e) or repr(e)}), 500
 
 
