@@ -97,6 +97,7 @@ def read_via_ui(a, points):
         raise RuntimeError(f'Device UI returned HTTP {e.code}: {detail}')
     except urllib.error.URLError as e:
         raise RuntimeError(f'cannot reach Device UI at {a.api} ({e.reason}). Is the app running?')
+    note(f"read method: {data.get('method', 'unknown')}")
     for name, err in (data.get('errors') or {}).items():
         note(f'{name}: {err}')
     return data.get('values') or {}

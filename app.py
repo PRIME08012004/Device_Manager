@@ -1882,6 +1882,56 @@ def _bacnet_json_value(v):
     return str(v)
 
 
+# ── ReadPropertyMultiple (RPM) helpers ─────────────────────────────────────
+_RPM_CHUNK_OBJECTS = 20       # objects per RPM request when polling (1 property each)
+_RPM_LIST_CHUNK = 10          # objects per RPM request when listing (up to 4 properties each)
+_RPM_SKIP_SECONDS = 600       # after RPM fails on a device, use single reads for this long
+_rpm_skip_until = {}          # address -> time.time() until which RPM is skipped
+
+
+def _bacnet_is_error(v):
+    return type(v).__name__ in ('ErrorType', 'Error', 'ErrorRejectAbortNack')
+
+
+def _bacnet_is_timeout(e):
+    return isinstance(e, asyncio.TimeoutError) or type(e).__name__ == 'NoResponseFromController'
+
+
+def _rpm_allowed(address):
+    import time
+    return _rpm_skip_until.get(address, 0) <= time.time()
+
+
+def _rpm_mark_unsupported(address):
+    import time
+    _rpm_skip_until[address] = time.time() + _RPM_SKIP_SECONDS
+
+
+def _chunks(seq, n):
+    for i in range(0, len(seq), n):
+        yield seq[i:i + n]
+
+
+async def _bacnet_rpm(address, objects, props, timeout=15):
+    """One ReadPropertyMultiple request.
+    objects: [(obj_type, inst)], props: camelCase property names.
+    Returns {(obj_type, inst): {prop: value}}; properties the device answered with an error are left out."""
+    req = {'address': address,
+           'objects': {f'{t}:{i}': list(props) for t, i in objects}}
+    resp = await asyncio.wait_for(
+        _bacnet.readMultiple('', request_dict=req, timeout=10), timeout=timeout)
+    if not isinstance(resp, dict):
+        raise RuntimeError(f'unexpected ReadPropertyMultiple reply ({type(resp).__name__})')
+    out = {}
+    for oid, plist in resp.items():
+        d = out.setdefault(_bacnet_parse_oid(oid), {})
+        for prop, val in plist:
+            if _bacnet_is_error(val):
+                continue
+            d[_bacnet_norm_type(prop)] = val
+    return out
+
+
 async def _bacnet_read_object_list(addr, dev_id):
     query = f"{addr} device:{dev_id} objectList"
     try:
@@ -1928,6 +1978,20 @@ async def _bacnet_read_point(sem, addr, obj_type, inst):
     return info
 
 
+def _bacnet_info_from_rpm(t, inst, d):
+    short = _BACNET_POINT_TYPES.get(t, t)
+    name = d.get('objectName')
+    desc = d.get('description')
+    units = d.get('units')
+    return {
+        'object_type': t, 'short': short, 'instance': inst,
+        'name': str(name) if name not in (None, '') else f'{short}_{inst}',
+        'description': '' if desc is None else str(desc),
+        'units': '' if units is None else str(units),
+        'present_value': _bacnet_json_value(d.get('presentValue')),
+    }
+
+
 async def _bacnet_list_objects(address, dev_id, local_ip=None, local_port=47808):
     await _bacnet_ensure(local_ip, local_port)
     raw = await _bacnet_read_object_list(address, dev_id)
@@ -1941,11 +2005,38 @@ async def _bacnet_list_objects(address, dev_id, local_ip=None, local_port=47808)
         if t in _BACNET_POINT_TYPES:
             points.append((t, i))
 
-    sem = asyncio.Semaphore(8)
-    results = await asyncio.gather(*[_bacnet_read_point(sem, address, t, i) for t, i in points])
+    results = {}
+    pending = list(points)
+    if points and _rpm_allowed(address):
+        try:
+            for group in (('analog', True), ('other', False)):
+                keys = [k for k in points if k[0].startswith('analog') == group[1]]
+                props = ['objectName', 'description', 'presentValue'] + (['units'] if group[1] else [])
+                for chunk in _chunks(keys, _RPM_LIST_CHUNK):
+                    got = await _bacnet_rpm(address, chunk, props)
+                    for k, d in got.items():
+                        if 'objectName' in d:
+                            results[k] = _bacnet_info_from_rpm(k[0], k[1], d)
+            pending = [k for k in points if k not in results]
+            app.logger.info('BACnet object list via RPM: %d of %d objects', len(results), len(points))
+        except Exception as e:
+            app.logger.info('BACnet RPM not usable for %s (%s: %s), using single reads',
+                            address, type(e).__name__, e)
+            if not _bacnet_is_timeout(e):
+                _rpm_mark_unsupported(address)
+            results = {}
+            pending = list(points)
+
+    if pending:
+        sem = asyncio.Semaphore(8)
+        singles = await asyncio.gather(*[_bacnet_read_point(sem, address, t, i) for t, i in pending])
+        for info in singles:
+            results[(info['object_type'], info['instance'])] = info
+
     order = list(_BACNET_POINT_TYPES.keys())
-    results.sort(key=lambda r: (order.index(r['object_type']), r['instance']))
-    return results
+    out = list(results.values())
+    out.sort(key=lambda r: (order.index(r['object_type']), r['instance']))
+    return out
 
 
 @app.route('/api/bacnet/objects', methods=['POST'])
@@ -1993,27 +2084,68 @@ def _bacnet_to_number(v):
 
 
 async def _bacnet_read_values(address, points, local_ip=None, local_port=47808):
+    """points: [(obj_type, inst, field_name)] -> (values, errors, method)
+    method: 'rpm' | 'rpm+single' | 'single'"""
     await _bacnet_ensure(local_ip, local_port)
-    sem = asyncio.Semaphore(8)
     values, errors = {}, {}
+    by_key = {}
+    for t, i, n in points:
+        by_key.setdefault((t, i), []).append(n)
+    keys = list(by_key)
+    pending = list(keys)
+    method = 'single'
 
-    async def one(obj_type, inst, name):
-        async with sem:
-            try:
-                raw = await asyncio.wait_for(
-                    _bacnet.read(f"{address} {obj_type} {inst} presentValue", timeout=5), timeout=8)
-                num = _bacnet_to_number(raw)
+    if _rpm_allowed(address):
+        try:
+            got = {}
+            for chunk in _chunks(keys, _RPM_CHUNK_OBJECTS):
+                got.update(await _bacnet_rpm(address, chunk, ['presentValue']))
+            pending = []
+            for k in keys:
+                num = _bacnet_to_number(got.get(k, {}).get('presentValue'))
                 if num is None:
-                    errors[name] = f'non-numeric value {raw!r}'
+                    pending.append(k)          # missing/error in the RPM reply: retry on its own
                 else:
-                    values[name] = num
-            except asyncio.TimeoutError:
-                errors[name] = 'no answer within 8s'
-            except Exception as e:
-                errors[name] = f'{type(e).__name__}: {e}'
+                    for n in by_key[k]:
+                        values[n] = num
+            method = 'rpm'
+        except Exception as e:
+            if _bacnet_is_timeout(e):
+                for k in keys:
+                    for n in by_key[k]:
+                        errors[n] = 'no answer to ReadPropertyMultiple within 15s'
+                return values, errors, 'rpm'
+            app.logger.info('BACnet RPM not usable for %s (%s: %s), using single reads',
+                            address, type(e).__name__, e)
+            _rpm_mark_unsupported(address)
+            pending = keys
+            values.clear()
 
-    await asyncio.gather(*[one(t, i, n) for t, i, n in points])
-    return values, errors
+    if pending:
+        method = 'rpm+single' if method == 'rpm' else 'single'
+        sem = asyncio.Semaphore(8)
+
+        async def one(k):
+            obj_type, inst = k
+            async with sem:
+                try:
+                    raw = await asyncio.wait_for(
+                        _bacnet.read(f"{address} {obj_type} {inst} presentValue", timeout=5), timeout=8)
+                    num = _bacnet_to_number(raw)
+                    for n in by_key[k]:
+                        if num is None:
+                            errors[n] = f'non-numeric value {raw!r}'
+                        else:
+                            values[n] = num
+                except asyncio.TimeoutError:
+                    for n in by_key[k]:
+                        errors[n] = 'no answer within 8s'
+                except Exception as e:
+                    for n in by_key[k]:
+                        errors[n] = f'{type(e).__name__}: {e}'
+
+        await asyncio.gather(*[one(k) for k in pending])
+    return values, errors, method
 
 
 @app.route('/api/bacnet/read_values', methods=['POST'])
@@ -2039,8 +2171,8 @@ def bacnet_read_values():
         future = asyncio.run_coroutine_threadsafe(
             _bacnet_read_values(address, points, local_ip=local_ip, local_port=local_port),
             _bacnet_loop)
-        values, errors = future.result(timeout=25)
-        return jsonify({'values': values, 'errors': errors})
+        values, errors, method = future.result(timeout=25)
+        return jsonify({'values': values, 'errors': errors, 'method': method})
     except Exception as e:
         app.logger.exception('BACnet read_values failed')
         return jsonify({'error': str(e) or repr(e)}), 500
